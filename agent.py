@@ -67,11 +67,21 @@ def extract_structure(state: AgentState) -> AgentState:
         return state
 
     llm = ChatOllama(model="llama3.2", temperature=0)
-    schema = DocumentResult.model_json_schema()
 
     prompt = f"""Analysiere das folgende Dokument und extrahiere Informationen.
-Antworte NUR mit validem JSON gemäß diesem Schema (keine Erklärungen, kein Markdown):
-{json.dumps(schema, ensure_ascii=False, indent=2)}
+Antworte NUR mit validem JSON in exakt diesem Format (keine Erklärungen, kein Markdown):
+{{
+  "dokumenttyp": "Rechnung | Vertrag | Angebot | Verordnung | Brief | Sonstiges",
+  "datum": "YYYY-MM-DD oder null",
+  "absender": "Name des Absenders oder null",
+  "empfaenger": "Name des Empfängers oder null",
+  "zusammenfassung": "2-3 Sätze über den Kerninhalt",
+  "schluessel_felder": [
+    {{"bezeichnung": "Beispiel-Feld", "wert": "Beispiel-Wert"}},
+    {{"bezeichnung": "Weiteres Feld", "wert": "Weiterer Wert"}}
+  ],
+  "confidence": "hoch | mittel | niedrig"
+}}
 
 Dokument (max. 3000 Zeichen):
 {state['raw_text'][:3000]}
