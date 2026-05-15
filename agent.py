@@ -62,12 +62,9 @@ def load_document(state: AgentState) -> AgentState:
 
 
 def extract_structure(state: AgentState) -> AgentState:
-    """Node 2: Claude extrahiert strukturierte Daten (mit Pydantic-Schema)."""
+    """Node 2: Claude extrahiert strukturierte Daten — mit internem Retry (max 3x)."""
     if state.get("error"):
         return state
-
-    attempt = state.get("extraction_attempts", 0) + 1
-    print(f"🤖 [Node 2] Claude analysiert (Versuch {attempt}/3)...")
 
     llm = ChatOllama(model="llama3.2", temperature=0)
     schema = DocumentResult.model_json_schema()
@@ -81,21 +78,25 @@ Dokument (max. 3000 Zeichen):
 
 JSON:"""
 
-    response = llm.invoke([HumanMessage(content=prompt)])
-    raw = response.content.strip()
-    if "```" in raw:
-        import re
-        m = re.search(r'\{[\s\S]*\}', raw)
-        raw = m.group() if m else raw
+    last_error = None
+    for attempt in range(1, 4):
+        print(f"🤖 [Node 2] Analysiere (Versuch {attempt}/3)...")
+        try:
+            response = llm.invoke([HumanMessage(content=prompt)])
+            raw = response.content.strip()
+            if "```" in raw:
+                import re
+                m = re.search(r'\{[\s\S]*\}', raw)
+                raw = m.group() if m else raw
+            data = json.loads(raw)
+            validated = DocumentResult(**data)
+            print(f"   ✅ Extraktion erfolgreich (confidence: {validated.confidence})")
+            return {**state, "result": validated.model_dump(), "extraction_attempts": attempt, "error": None}
+        except Exception as e:
+            last_error = str(e)
+            print(f"   ⚠️  Versuch {attempt} fehlgeschlagen: {e}")
 
-    try:
-        data = json.loads(raw)
-        validated = DocumentResult(**data)
-        print(f"   ✅ Extraktion erfolgreich (confidence: {validated.confidence})")
-        return {**state, "result": validated.model_dump(), "extraction_attempts": attempt}
-    except Exception as e:
-        print(f"   ⚠️  Validierungsfehler: {e}")
-        return {**state, "result": None, "extraction_attempts": attempt, "error": str(e)}
+    return {**state, "result": None, "extraction_attempts": 3, "error": last_error}
 
 
 def generate_report(state: AgentState) -> AgentState:
@@ -126,16 +127,7 @@ def generate_report(state: AgentState) -> AgentState:
     return {**state, "report": report}
 
 
-# ── Routing: Retry bei niedrigem Confidence oder Fehler ──────────────────────
-
-def should_retry(state: AgentState) -> str:
-    if state.get("error") and state.get("extraction_attempts", 0) < 3:
-        print("   🔄 Retry...")
-        return "extract_structure"
-    return "generate_report"
-
-
-# ── Graph aufbauen ────────────────────────────────────────────────────────────
+# ── Graph aufbauen (linear — Retry ist intern in extract_structure) ───────────
 
 def build_graph() -> StateGraph:
     graph = StateGraph(AgentState)
@@ -146,7 +138,7 @@ def build_graph() -> StateGraph:
 
     graph.set_entry_point("load_document")
     graph.add_edge("load_document", "extract_structure")
-    graph.add_conditional_edges("extract_structure", should_retry)
+    graph.add_edge("extract_structure", "generate_report")
     graph.add_edge("generate_report", END)
 
     return graph.compile()
